@@ -2,6 +2,11 @@
 __pycache__/
 *.pyc
 *.pyo
+.pytest_cache/
+.coverage
+*.coverage
+coverage.xml
+htmlcov/
 .env
 .venv/
 venv/
@@ -16,5 +21,9 @@ dist/
 
 # OS
 .DS_Store
+
+# Test artifacts (keep directory via test-results/.gitkeep)
+test-results/*
+!test-results/.gitkeep
 
 docs/INTERVIEWER_GUIDE.md
