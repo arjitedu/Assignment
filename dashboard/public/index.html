@@ -1,0 +1,554 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Test Insights Dashboard</title>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; background: #0f172a; color: #e2e8f0; min-height: 100vh; }
+
+    /* ── Header ── */
+    header {
+      background: linear-gradient(135deg, #1e3a5f 0%, #1e40af 100%);
+      padding: 0 32px;
+      height: 64px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      box-shadow: 0 2px 20px rgba(0,0,0,0.4);
+      position: sticky; top: 0; z-index: 100;
+    }
+    .header-left { display: flex; align-items: center; gap: 12px; }
+    .header-logo { font-size: 1.5rem; }
+    .header-title { font-size: 1.1rem; font-weight: 700; color: #fff; letter-spacing: -0.02em; }
+    .header-subtitle { font-size: 0.72rem; color: #93c5fd; margin-top: 1px; }
+    .header-right { display: flex; align-items: center; gap: 12px; }
+    .run-selector {
+      padding: 7px 12px;
+      border: 1px solid rgba(255,255,255,0.2);
+      border-radius: 8px;
+      font-size: 0.82rem;
+      background: rgba(255,255,255,0.08);
+      color: #fff;
+      max-width: 320px;
+      cursor: pointer;
+      backdrop-filter: blur(4px);
+    }
+    .run-selector option { background: #1e3a5f; color: #fff; }
+    .refresh-btn {
+      padding: 7px 16px;
+      background: rgba(255,255,255,0.12);
+      border: 1px solid rgba(255,255,255,0.2);
+      border-radius: 8px;
+      color: #fff;
+      font-size: 0.82rem;
+      cursor: pointer;
+      transition: background 0.15s;
+    }
+    .refresh-btn:hover { background: rgba(255,255,255,0.2); }
+
+    /* ── Layout ── */
+    .container { max-width: 1280px; margin: 0 auto; padding: 28px 32px; }
+
+    /* ── Stat Cards ── */
+    .stats-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 16px; margin-bottom: 28px; }
+    .stat-card {
+      background: linear-gradient(145deg, #1e293b, #162032);
+      border: 1px solid #1e3a5f;
+      border-radius: 16px;
+      padding: 24px;
+      position: relative;
+      overflow: hidden;
+      cursor: pointer;
+      transition: transform 0.15s, box-shadow 0.15s;
+    }
+    .stat-card:hover { transform: translateY(-2px); box-shadow: 0 8px 24px rgba(0,0,0,0.3); }
+    .stat-card::before {
+      content: '';
+      position: absolute;
+      top: 0; left: 0; right: 0;
+      height: 3px;
+      border-radius: 16px 16px 0 0;
+    }
+    .stat-card.total::before  { background: #3b82f6; }
+    .stat-card.passed::before { background: #22c55e; }
+    .stat-card.failed::before { background: #ef4444; }
+    .stat-card.flaky::before  { background: #f59e0b; }
+    .stat-card.skipped::before { background: #64748b; }
+    .stat-label { font-size: 0.7rem; text-transform: uppercase; letter-spacing: 0.08em; color: #64748b; margin-bottom: 10px; }
+    .stat-value { font-size: 2.4rem; font-weight: 800; line-height: 1; }
+    .stat-value.blue   { color: #60a5fa; }
+    .stat-value.green  { color: #4ade80; }
+    .stat-value.red    { color: #f87171; }
+    .stat-value.amber  { color: #fbbf24; }
+    .stat-value.gray   { color: #94a3b8; }
+    .stat-icon { position: absolute; right: 20px; top: 20px; font-size: 1.8rem; opacity: 0.15; }
+
+    /* ── Tabs ── */
+    .tabs-wrapper { display: flex; align-items: center; justify-content: space-between; margin-bottom: 20px; }
+    .tabs { display: flex; gap: 4px; background: #1e293b; border-radius: 10px; padding: 4px; }
+    .tab {
+      padding: 8px 20px;
+      border-radius: 7px;
+      cursor: pointer;
+      font-size: 0.82rem;
+      font-weight: 500;
+      color: #64748b;
+      transition: all 0.15s;
+      border: none;
+      background: none;
+    }
+    .tab:hover { color: #e2e8f0; }
+    .tab.active { background: #2563eb; color: #fff; box-shadow: 0 2px 8px rgba(37,99,235,0.4); }
+
+    /* ── Filter bar ── */
+    .filter-bar { display: flex; gap: 10px; margin-bottom: 16px; align-items: center; }
+    .filter-bar select, .filter-bar input {
+      padding: 8px 14px;
+      border: 1px solid #1e3a5f;
+      border-radius: 8px;
+      font-size: 0.82rem;
+      background: #1e293b;
+      color: #e2e8f0;
+    }
+    .filter-bar select:focus, .filter-bar input:focus { outline: none; border-color: #3b82f6; }
+    .filter-bar input { flex: 1; }
+
+    /* ── Table ── */
+    .table-card { background: #1e293b; border: 1px solid #1e3a5f; border-radius: 16px; overflow: hidden; }
+    table { width: 100%; border-collapse: collapse; font-size: 0.82rem; }
+    thead { background: #162032; }
+    th { text-align: left; padding: 12px 16px; color: #64748b; font-weight: 600; font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.05em; border-bottom: 1px solid #1e3a5f; }
+    td { padding: 12px 16px; border-bottom: 1px solid #0f172a; vertical-align: top; }
+    tr:last-child td { border-bottom: none; }
+    tr:hover td { background: rgba(30,58,95,0.3); }
+
+    /* ── Badges ── */
+    .badge { display: inline-flex; align-items: center; gap: 4px; padding: 3px 10px; border-radius: 999px; font-size: 0.7rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; }
+    .badge.passed  { background: rgba(34,197,94,0.15);  color: #4ade80;  border: 1px solid rgba(34,197,94,0.3); }
+    .badge.failed  { background: rgba(239,68,68,0.15);  color: #f87171;  border: 1px solid rgba(239,68,68,0.3); }
+    .badge.flaky   { background: rgba(245,158,11,0.15); color: #fbbf24;  border: 1px solid rgba(245,158,11,0.3); }
+    .badge.skipped { background: rgba(100,116,139,0.15);color: #94a3b8;  border: 1px solid rgba(100,116,139,0.3); }
+
+    /* ── Error message ── */
+    .error-msg { font-family: 'SF Mono', 'Fira Code', monospace; font-size: 0.72rem; color: #f87171; white-space: pre-wrap; word-break: break-all; max-height: 56px; overflow: hidden; cursor: pointer; line-height: 1.5; }
+    .error-msg.expanded { max-height: none; }
+
+    /* ── Artifact links ── */
+    .artifact-links { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 6px; }
+    .artifact-link { font-size: 0.7rem; padding: 2px 8px; border-radius: 4px; text-decoration: none; font-weight: 500; transition: opacity 0.15s; }
+    .artifact-link:hover { opacity: 0.8; }
+    .artifact-link.screenshot { background: rgba(99,102,241,0.15); color: #a5b4fc; border: 1px solid rgba(99,102,241,0.3); }
+    .artifact-link.video      { background: rgba(249,115,22,0.15);  color: #fb923c;  border: 1px solid rgba(249,115,22,0.3); }
+    .artifact-link.evidence   { background: rgba(168,85,247,0.15);  color: #c084fc;  border: 1px solid rgba(168,85,247,0.3); }
+
+    /* ── Chart ── */
+    .chart-card { background: #1e293b; border: 1px solid #1e3a5f; border-radius: 16px; padding: 24px; }
+    .chart-wrap { height: 260px; }
+
+    /* ── Empty state ── */
+    .empty { text-align: center; padding: 48px 24px; color: #475569; }
+    .empty-icon { font-size: 3rem; margin-bottom: 12px; }
+    .empty-text { font-size: 0.9rem; }
+
+    /* ── Run info bar ── */
+    .run-info { display: flex; gap: 20px; background: #1e293b; border: 1px solid #1e3a5f; border-radius: 12px; padding: 14px 20px; margin-bottom: 20px; align-items: center; font-size: 0.8rem; color: #64748b; }
+    .run-info strong { color: #e2e8f0; }
+    .pass-rate { margin-left: auto; font-size: 1rem; font-weight: 700; }
+    .pass-rate.good { color: #4ade80; }
+    .pass-rate.warn { color: #fbbf24; }
+    .pass-rate.bad  { color: #f87171; }
+
+    /* ── Flaky / Chronic tables ── */
+    .occurrence-bar { display: flex; align-items: center; gap: 8px; }
+    .bar { height: 6px; border-radius: 3px; background: #f59e0b; opacity: 0.7; min-width: 4px; }
+
+    /* ── Skipped note ── */
+    .skipped-note { background: rgba(100,116,139,0.1); border: 1px solid rgba(100,116,139,0.2); border-radius: 8px; padding: 10px 16px; margin-bottom: 16px; font-size: 0.8rem; color: #94a3b8; display: none; }
+  </style>
+</head>
+<body>
+
+<!-- ── Header ── -->
+<header>
+  <div class="header-left">
+    <span class="header-logo">🧪</span>
+    <div>
+      <div class="header-title">Test Insights Dashboard</div>
+      <div class="header-subtitle">Order Processing — Monday triage view</div>
+    </div>
+  </div>
+  <div class="header-right">
+    <select id="runSelector" class="run-selector" title="Select a test run">
+      <option value="">Loading runs…</option>
+    </select>
+    <button class="refresh-btn" onclick="init()">↻ Refresh</button>
+  </div>
+</header>
+
+<div class="container">
+
+  <!-- Run info bar -->
+  <div class="run-info" id="runInfo" style="display:none">
+    <div>Run: <strong id="infoRunId">—</strong></div>
+    <div>Date: <strong id="infoDate">—</strong></div>
+    <div>Total: <strong id="infoTotal">—</strong></div>
+    <div class="pass-rate" id="infoPassRate">—</div>
+  </div>
+
+  <!-- Skipped note -->
+  <div class="skipped-note" id="skippedNote">
+    ⚠️ <strong id="skippedCount">0</strong> tests were skipped — this usually means the auth setup failed. Check the Failed tab for setup errors, then re-run <code>./run-ui.sh</code>.
+  </div>
+
+  <!-- Stats grid -->
+  <div class="stats-grid">
+    <div class="stat-card total clickable" onclick="filterTable('')" title="Click to show all tests">
+      <div class="stat-icon">📊</div>
+      <div class="stat-label">Total Tests</div>
+      <div class="stat-value blue" id="statTotal">—</div>
+    </div>
+    <div class="stat-card passed" onclick="filterTable('passed')" title="Click to filter">
+      <div class="stat-icon">✅</div>
+      <div class="stat-label">Passed</div>
+      <div class="stat-value green" id="statPassed">—</div>
+    </div>
+    <div class="stat-card failed" onclick="filterTable('failed')" title="Click to filter">
+      <div class="stat-icon">❌</div>
+      <div class="stat-label">Failed</div>
+      <div class="stat-value red" id="statFailed">—</div>
+    </div>
+    <div class="stat-card flaky" onclick="filterTable('flaky')" title="Click to filter">
+      <div class="stat-icon">⚡</div>
+      <div class="stat-label">Flaky</div>
+      <div class="stat-value amber" id="statFlaky">—</div>
+    </div>
+  </div>
+
+  <!-- Tabs -->
+  <div class="tabs-wrapper">
+    <div class="tabs">
+      <button class="tab active" onclick="showTab('results')">Test Results</button>
+      <button class="tab" onclick="showTab('trend')">Trend Chart</button>
+      <button class="tab" onclick="showTab('flaky')">Flaky Tests</button>
+      <button class="tab" onclick="showTab('chronic')">Chronic Failures</button>
+    </div>
+  </div>
+
+  <!-- Test Results tab -->
+  <div id="tab-results">
+    <div class="filter-bar">
+      <select id="statusFilter" onchange="loadTests()">
+        <option value="">All statuses</option>
+        <option value="failed">Failed</option>
+        <option value="flaky">Flaky</option>
+        <option value="passed">Passed</option>
+        <option value="skipped">Skipped</option>
+      </select>
+      <input id="searchFilter" placeholder="🔍  Search by test name…" oninput="filterTestTable()" />
+    </div>
+    <div class="table-card">
+      <table>
+        <thead>
+          <tr>
+            <th style="width:90px">Status</th>
+            <th>Test</th>
+            <th>Suite</th>
+            <th style="width:80px">Duration</th>
+            <th>Error</th>
+          </tr>
+        </thead>
+        <tbody id="testTableBody">
+          <tr><td colspan="5"><div class="empty"><div class="empty-icon">🔄</div><div class="empty-text">Select a run from the dropdown above</div></div></td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <!-- Trend Chart tab -->
+  <div id="tab-trend" style="display:none">
+    <div class="chart-card">
+      <div class="chart-wrap"><canvas id="trendChart"></canvas></div>
+    </div>
+  </div>
+
+  <!-- Flaky Tests tab -->
+  <div id="tab-flaky" style="display:none">
+    <div class="table-card">
+      <table>
+        <thead><tr><th>Test Name</th><th>Suite</th><th style="width:140px">Occurrences</th></tr></thead>
+        <tbody id="flakyTableBody"><tr><td colspan="3"><div class="empty"><div class="empty-icon">✨</div><div class="empty-text">No flaky tests recorded</div></div></td></tr></tbody>
+      </table>
+    </div>
+  </div>
+
+  <!-- Chronic Failures tab -->
+  <div id="tab-chronic" style="display:none">
+    <div class="table-card">
+      <table>
+        <thead><tr><th>Test Name</th><th>Suite</th><th style="width:140px">Fail Count</th></tr></thead>
+        <tbody id="chronicTableBody"><tr><td colspan="3"><div class="empty"><div class="empty-icon">🎉</div><div class="empty-text">No chronic failures recorded</div></div></td></tr></tbody>
+      </table>
+    </div>
+  </div>
+
+</div>
+
+<div style="text-align:center;padding:20px;color:#334155;font-size:.75rem;border-top:1px solid #1e293b;margin-top:8px">
+  🔬 For step-by-step <strong>Trace Viewer</strong> — open the Playwright HTML Report:
+  &nbsp;<a href="http://localhost:9323" target="_blank" style="color:#60a5fa">localhost:9323</a> (UI)
+  &nbsp;|&nbsp;<a href="http://localhost:9324" target="_blank" style="color:#60a5fa">localhost:9324</a> (API)
+</div>
+
+<script>
+let allTests = [];
+let trendChart = null;
+let currentRunId = null;
+let allRuns = [];
+
+// ── Bootstrap ─────────────────────────────────────────────────────────────────
+async function init() {
+  await loadRuns();
+  await loadFlaky();
+  await loadChronic();
+}
+
+// Auto-select run from URL param ?run=run-id
+function getRunFromUrl() {
+  return new URLSearchParams(window.location.search).get('run');
+}
+
+// ── Runs ──────────────────────────────────────────────────────────────────────
+async function loadRuns() {
+  const res = await fetch('/api/runs');
+  allRuns = await res.json();
+  const sel = document.getElementById('runSelector');
+
+  if (!allRuns.length) {
+    sel.innerHTML = '<option value="">No runs yet — run ./run-ui.sh or ./run-api.sh</option>';
+    return;
+  }
+
+  sel.innerHTML = allRuns.map(r => {
+    const date = r.ingested_at ? r.ingested_at.slice(0,16).replace('T',' ') : '';
+    const prefix = r.run_id.startsWith('ui-') ? '🖥 UI' : r.run_id.startsWith('api-') ? '⚡ API' : '📋';
+    return `<option value="${r.run_id}">${prefix} — ${r.passed}✓ ${r.failed}✗ ${r.flaky}⚡ / ${r.total} — ${date}</option>`;
+  }).join('');
+
+  // Always default to the MOST RECENT run (allRuns[0]).
+  // URL ?run= param is used as a hint but the latest run always wins —
+  // this prevents the dashboard from showing stale data when the URL
+  // points to an older run that was ingested before the latest one.
+  const selectedRun = allRuns[0];
+
+  currentRunId = selectedRun.run_id;
+  sel.value = currentRunId;
+  updateSummary(selectedRun);
+  await loadTests();
+  renderTrend([...allRuns].reverse());
+
+  sel.onchange = async () => {
+    currentRunId = sel.value;
+    const run = allRuns.find(r => r.run_id === currentRunId);
+    if (run) updateSummary(run);
+    await loadTests();
+  };
+}
+
+function updateSummary(run) {
+  document.getElementById('statTotal').textContent  = run.total;
+  document.getElementById('statPassed').textContent = run.passed;
+  document.getElementById('statFailed').textContent = run.failed;
+  document.getElementById('statFlaky').textContent  = run.flaky;
+  const skipped = run.skipped || (run.total - run.passed - run.failed - run.flaky);
+
+  // Run info bar
+  const infoBar = document.getElementById('runInfo');
+  infoBar.style.display = 'flex';
+  document.getElementById('infoRunId').textContent = run.run_id;
+  document.getElementById('infoDate').textContent = run.ingested_at ? run.ingested_at.slice(0,16).replace('T',' ') : '—';
+  document.getElementById('infoTotal').textContent = run.total;
+
+  const passRate = run.total > 0 ? Math.round((run.passed / run.total) * 100) : 0;
+  const prEl = document.getElementById('infoPassRate');
+  prEl.textContent = `${passRate}% pass rate`;
+  prEl.className = 'pass-rate ' + (passRate >= 80 ? 'good' : passRate >= 50 ? 'warn' : 'bad');
+
+  // Skipped warning
+  const skippedNote = document.getElementById('skippedNote');
+  if (skipped > 10) {
+    skippedNote.style.display = 'block';
+    document.getElementById('skippedCount').textContent = skipped;
+  } else {
+    skippedNote.style.display = 'none';
+  }
+}
+
+// ── Tests ─────────────────────────────────────────────────────────────────────
+async function loadTests() {
+  if (!currentRunId) return;
+  const status = document.getElementById('statusFilter').value;
+  const url = `/api/runs/${encodeURIComponent(currentRunId)}/tests${status ? `?status=${status}` : ''}`;
+  const res = await fetch(url);
+  allTests = await res.json();
+  renderTestTable(allTests);
+}
+
+function filterTestTable() {
+  const q = document.getElementById('searchFilter').value.toLowerCase();
+  renderTestTable(q ? allTests.filter(t =>
+    t.title.toLowerCase().includes(q) || (t.suite||'').toLowerCase().includes(q)
+  ) : allTests);
+}
+
+function filterTable(status) {
+  document.getElementById('statusFilter').value = status;
+  loadTests();
+}
+
+function renderTestTable(tests) {
+  const tbody = document.getElementById('testTableBody');
+  if (!tests.length) {
+    tbody.innerHTML = `<tr><td colspan="5"><div class="empty"><div class="empty-icon">🔍</div><div class="empty-text">No tests match this filter</div></div></td></tr>`;
+    return;
+  }
+  tbody.innerHTML = tests.map(t => {
+    const links = buildArtifactLinks(t);
+    return `
+    <tr>
+      <td><span class="badge ${t.status}">${statusIcon(t.status)} ${t.status}</span></td>
+      <td>
+        <div style="font-weight:500;color:#e2e8f0">${escHtml(t.title)}</div>
+        ${links ? `<div class="artifact-links">${links}</div>` : ''}
+      </td>
+      <td style="color:#475569;font-size:0.75rem;max-width:260px;word-break:break-all">${escHtml(t.suite||'')}</td>
+      <td style="color:#64748b;white-space:nowrap">${t.duration_ms ? (t.duration_ms/1000).toFixed(1)+'s' : '—'}</td>
+      <td>
+        ${t.retry_count > 0 ? `<span style="color:#fbbf24;font-size:0.72rem;font-weight:600">↻ ${t.retry_count} retry</span><br>` : ''}
+        ${t.error_message ? `<div class="error-msg" onclick="this.classList.toggle('expanded')">${escHtml(t.error_message)}</div>` : ''}
+      </td>
+    </tr>`;
+  }).join('');
+}
+
+function statusIcon(s) {
+  return {passed:'✓',failed:'✗',flaky:'⚡',skipped:'○'}[s]||'';
+}
+
+// ── Artifact links ─────────────────────────────────────────────────────────────
+function buildArtifactLinks(t) {
+  const links = [];
+  // Screenshot
+  if (t.screenshot) {
+    const url = toArtifactUrl(t.screenshot);
+    if (url) links.push(`<a href="${url}" target="_blank" class="artifact-link screenshot">📸 Screenshot</a>`);
+  }
+  // Video
+  if (t.video) {
+    const url = toArtifactUrl(t.video);
+    if (url) links.push(`<a href="${url}" target="_blank" class="artifact-link video">🎬 Video</a>`);
+  }
+  // API Evidence (HTML opens directly, shows request/response details)
+  if (t.trace && t.trace.includes('api-evidence')) {
+    const url = toArtifactUrl(t.trace);
+    const label = t.trace.endsWith('.html') ? '📋 API Evidence' : '📋 API Evidence (JSON)';
+    if (url) links.push(`<a href="${url}" target="_blank" class="artifact-link evidence">${label}</a>`);
+  }
+  // Note: Trace .zip files are viewable in the Playwright HTML Report (localhost:9323 UI / localhost:9324 API)
+  // The online trace.playwright.dev cannot load from localhost — so we don't link it here.
+  return links.join('');
+}
+
+function toArtifactUrl(p) {
+  if (!p) return null;
+  const idx = p.indexOf('/artifacts/');
+  if (idx !== -1) return p.slice(idx);
+  const parts = p.split('/');
+  return '/artifacts/' + parts.slice(-2).join('/');
+}
+
+// ── Trend ─────────────────────────────────────────────────────────────────────
+function renderTrend(runs) {
+  const ctx = document.getElementById('trendChart').getContext('2d');
+  if (trendChart) trendChart.destroy();
+  trendChart = new Chart(ctx, {
+    type: 'line',
+    data: {
+      labels: runs.map(r => r.ingested_at ? r.ingested_at.slice(0,16).replace('T',' ') : r.run_id),
+      datasets: [
+        { label:'Passed',  data: runs.map(r=>r.passed),  borderColor:'#4ade80', backgroundColor:'rgba(74,222,128,0.08)', tension:.3, fill:true, pointRadius:4 },
+        { label:'Failed',  data: runs.map(r=>r.failed),  borderColor:'#f87171', backgroundColor:'rgba(248,113,113,0.08)', tension:.3, fill:true, pointRadius:4 },
+        { label:'Flaky',   data: runs.map(r=>r.flaky),   borderColor:'#fbbf24', backgroundColor:'rgba(251,191,36,0.08)',  tension:.3, fill:true, pointRadius:4 },
+      ]
+    },
+    options: {
+      responsive: true, maintainAspectRatio: false,
+      plugins: {
+        legend: { position:'bottom', labels:{ color:'#94a3b8', padding:20, usePointStyle:true } },
+      },
+      scales: {
+        x: { ticks:{ color:'#475569', maxRotation:30 }, grid:{ color:'#1e293b' } },
+        y: { ticks:{ color:'#475569' }, grid:{ color:'rgba(30,58,95,0.5)' }, beginAtZero:true },
+      }
+    }
+  });
+}
+
+// ── Flaky / Chronic ────────────────────────────────────────────────────────────
+async function loadFlaky() {
+  const rows = await (await fetch('/api/flaky')).json();
+  const tbody = document.getElementById('flakyTableBody');
+  if (!rows.length) return;
+  const max = rows[0].occurrence_count;
+  tbody.innerHTML = rows.map(r => `
+    <tr>
+      <td style="color:#e2e8f0;font-weight:500">${escHtml(r.title)}</td>
+      <td style="color:#475569;font-size:0.75rem">${escHtml(r.suite||'')}</td>
+      <td>
+        <div class="occurrence-bar">
+          <div class="bar" style="width:${Math.max(20, Math.round(r.occurrence_count/max*80))}px;background:#f59e0b"></div>
+          <span class="badge flaky">${r.occurrence_count}×</span>
+        </div>
+      </td>
+    </tr>`).join('');
+}
+
+async function loadChronic() {
+  const rows = await (await fetch('/api/chronic-failures')).json();
+  const tbody = document.getElementById('chronicTableBody');
+  if (!rows.length) return;
+  const max = rows[0].fail_count;
+  tbody.innerHTML = rows.map(r => `
+    <tr>
+      <td style="color:#e2e8f0;font-weight:500">${escHtml(r.title)}</td>
+      <td style="color:#475569;font-size:0.75rem">${escHtml(r.suite||'')}</td>
+      <td>
+        <div class="occurrence-bar">
+          <div class="bar" style="width:${Math.max(20, Math.round(r.fail_count/max*80))}px;background:#ef4444"></div>
+          <span class="badge failed">${r.fail_count}×</span>
+        </div>
+      </td>
+    </tr>`).join('');
+}
+
+// ── Tabs ───────────────────────────────────────────────────────────────────────
+function showTab(name) {
+  ['results','trend','flaky','chronic'].forEach(t => {
+    document.getElementById(`tab-${t}`).style.display = t === name ? '' : 'none';
+  });
+  document.querySelectorAll('.tab').forEach((el, i) => {
+    el.classList.toggle('active', ['results','trend','flaky','chronic'][i] === name);
+  });
+}
+
+// ── Utils ──────────────────────────────────────────────────────────────────────
+function escHtml(s) {
+  return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+}
+
+init();
+</script>
+</body>
+</html>

@@ -1,0 +1,274 @@
+name: CI — Order Processing Test Suite
+
+on:
+  pull_request:
+    branches: [main, develop]
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      test_tag:
+        description: "Run tests matching tag (e.g. @smoke, @regression, @bug)"
+        required: false
+        default: ""
+
+env:
+  BASE_URL: http://localhost:3000
+  API_BASE_URL: http://localhost:8000
+
+jobs:
+  # ── 1. Start infrastructure ────────────────────────────────────────────────
+  start-services:
+    name: Start Docker services
+    runs-on: ubuntu-latest
+    outputs:
+      services-ready: ${{ steps.health.outputs.ready }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Start Docker Compose
+        run: |
+          docker compose -f infra/docker-compose.yml up --build -d
+          echo "Waiting for services to become healthy..."
+
+      - name: Wait for backend health
+        id: health
+        run: |
+          timeout=60
+          elapsed=0
+          until curl -sf http://localhost:8000/docs > /dev/null; do
+            sleep 3
+            elapsed=$((elapsed + 3))
+            if [ $elapsed -ge $timeout ]; then
+              echo "Backend did not start in time"
+              docker compose -f infra/docker-compose.yml logs backend
+              exit 1
+            fi
+          done
+          echo "Backend is ready"
+          until curl -sf http://localhost:3000 > /dev/null; do
+            sleep 3
+          done
+          echo "Frontend is ready"
+          echo "ready=true" >> "$GITHUB_OUTPUT"
+
+  # ── 2. API tests (no browser, fast) ───────────────────────────────────────
+  api-tests:
+    name: API Tests
+    needs: start-services
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Start Docker Compose
+        run: docker compose -f infra/docker-compose.yml up --build -d
+
+      - name: Wait for API
+        run: |
+          timeout 60 bash -c 'until curl -sf http://localhost:8000/docs; do sleep 3; done'
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: tests/package-lock.json
+
+      - name: Install dependencies
+        working-directory: tests
+        run: npm ci
+
+      - name: Install Playwright browsers (no browser needed for API)
+        working-directory: tests
+        run: npx playwright install --with-deps chromium
+
+      - name: Run API tests
+        working-directory: tests
+        run: npx playwright test --project=api
+        env:
+          BASE_URL: ${{ env.BASE_URL }}
+          API_BASE_URL: ${{ env.API_BASE_URL }}
+          CI: true
+
+      - name: Upload API test results
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: api-test-results
+          path: |
+            test-results/
+            playwright-report/
+          retention-days: 14
+
+  # ── 3. E2E tests ───────────────────────────────────────────────────────────
+  e2e-tests:
+    name: E2E Tests (Chromium)
+    needs: start-services
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Start Docker Compose
+        run: docker compose -f infra/docker-compose.yml up --build -d
+
+      - name: Wait for all services
+        run: |
+          timeout 90 bash -c 'until curl -sf http://localhost:8000/docs && curl -sf http://localhost:3000; do sleep 3; done'
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: tests/package-lock.json
+
+      - name: Install dependencies
+        working-directory: tests
+        run: npm ci
+
+      - name: Install Playwright browsers
+        working-directory: tests
+        run: npx playwright install --with-deps chromium
+
+      - name: Create auth state directory
+        working-directory: tests
+        run: mkdir -p playwright/.auth
+
+      - name: Run E2E tests (with retries for flake detection)
+        working-directory: tests
+        run: |
+          TAG="${{ github.event.inputs.test_tag }}"
+          if [ -n "$TAG" ]; then
+            npx playwright test --project=chromium --grep "$TAG"
+          else
+            npx playwright test --project=chromium
+          fi
+        env:
+          BASE_URL: ${{ env.BASE_URL }}
+          API_BASE_URL: ${{ env.API_BASE_URL }}
+          CI: true
+
+      - name: Flake detection — re-run failed tests once
+        if: failure()
+        working-directory: tests
+        run: |
+          # Re-run only the failed tests. If they pass now, they are flaky.
+          npx playwright test --project=chromium --last-failed || true
+          # The exit code of the main step already captured the failure.
+        env:
+          BASE_URL: ${{ env.BASE_URL }}
+          API_BASE_URL: ${{ env.API_BASE_URL }}
+          CI: true
+
+      - name: Upload E2E test artifacts
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: e2e-test-results
+          path: |
+            test-results/
+            playwright-report/
+          retention-days: 14
+
+      - name: Upload screenshots on failure
+        uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: e2e-failure-screenshots
+          path: test-results/artifacts/**/*.png
+          retention-days: 7
+
+      - name: Upload trace files on failure
+        uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: e2e-failure-traces
+          path: test-results/artifacts/**/*.zip
+          retention-days: 7
+
+  # ── 4. Coverage gate ───────────────────────────────────────────────────────
+  coverage-gate:
+    name: Coverage Gate
+    needs: [api-tests, e2e-tests]
+    runs-on: ubuntu-latest
+    if: always()
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: api-test-results
+          path: test-results/api
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: e2e-test-results
+          path: test-results/e2e
+        continue-on-error: true  # E2E may have failed; we still check coverage
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Check pass rate gate (≥ 80% required)
+        run: |
+          node - <<'EOF'
+          const fs = require('fs');
+          const paths = [
+            'test-results/api/test-results/results.json',
+            'test-results/e2e/test-results/results.json',
+          ].filter(fs.existsSync);
+
+          let total = 0, passed = 0, failed = 0;
+          for (const p of paths) {
+            const data = JSON.parse(fs.readFileSync(p, 'utf8'));
+            const suites = data.suites ?? [];
+            function count(specs) {
+              for (const s of specs) {
+                for (const t of s.tests ?? []) {
+                  total++;
+                  if (t.results?.some(r => r.status === 'passed')) passed++;
+                  else failed++;
+                }
+                count(s.suites ?? []);
+              }
+            }
+            count(suites);
+          }
+
+          const rate = total > 0 ? passed / total : 0;
+          console.log(`Pass rate: ${(rate * 100).toFixed(1)}% (${passed}/${total})`);
+
+          // Fail the build if pass rate drops below 80%
+          // Adjust threshold as the suite matures
+          if (rate < 0.80 && total > 0) {
+            console.error(`COVERAGE GATE FAILED: ${(rate*100).toFixed(1)}% < 80%`);
+            process.exit(1);
+          }
+          console.log('Coverage gate passed.');
+          EOF
+
+  # ── 5. Publish combined HTML report ──────────────────────────────────────
+  publish-report:
+    name: Publish Test Report
+    needs: [api-tests, e2e-tests]
+    runs-on: ubuntu-latest
+    if: always()
+    permissions:
+      pages: write
+      id-token: write
+
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: e2e-test-results
+          path: playwright-report
+        continue-on-error: true
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: playwright-html-report
+          path: playwright-report/
+          retention-days: 30

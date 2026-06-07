@@ -1,20 +1,61 @@
-# Part 2 — Test Insights Dashboard
+# Test Insights Dashboard
 
-This directory is yours to build in.
+**Location:** `Assignment/dashboard/`  
+A focused, vendor-neutral triage dashboard for the Order Processing test suite.
+Built with Express + SQLite + Chart.js — no SaaS, no Grafana, one `docker-compose up`.
 
-Your task is to build a working internal dashboard that an engineer would open on Monday morning to understand the health of the test suite.
+**Other deliverables:**
+| What | Where |
+|---|---|
+| How to run everything | `Assignment/HOW_TO_RUN.md` |
+| Bug report | `Assignment/docs/BUG_REPORT.md` |
+| Test strategy | `Assignment/docs/TEST_STRATEGY.md` |
+| Test specs | `Assignment/tests/specs/` |
 
-**Hard constraints:**
-- Real working app (not a static report).
-- Ingests results from your Part 1 test runs (Playwright JSON/traces/videos, pytest JUnit/JSON).
-- Vendor-neutral OSS only. No SaaS test-reporting services.
-- Must come up with a single `docker-compose up` (or one documented command) on a fresh machine.
+## Quick Start
 
-**Everything else is your call.** Tech stack, schema, which charts and filters to build first, whether to add auth or multi-project support — you decide and defend your decisions in the walkthrough video.
+```bash
+# Starts alongside the app automatically:
+docker compose -f infra/docker-compose.yml up --build
+# Dashboard: http://localhost:4000
+```
 
-A great dashboard makes it easy to answer:
-- What is failing right now, and is it newly failing or chronically flaky?
-- How are pass rate, flake rate, and duration trending over the last N runs?
-- For an E2E failure, can I watch the step video and see the screenshot without leaving the dashboard?
+Standalone:
+```bash
+cd dashboard && npm install
+RESULTS_DIR=../test-results node server.js
+```
 
-We score judgment over breadth. A focused dashboard that nails 2-3 of the above is better than a sprawling one that does many things poorly.
+## Ingest Results
+
+After running the Playwright suite:
+```bash
+cd tests && npx playwright test
+# Writes ../test-results/results.json
+
+# Ingest via API:
+curl -X POST http://localhost:4000/api/ingest \
+  -H "Content-Type: application/json" \
+  -d '{"path":"../test-results/results.json","runId":"run-001"}'
+```
+
+Or click **Ingest Results** in the UI.
+
+## Monday Morning Triage (5-minute workflow)
+
+1. Open `http://localhost:4000`
+2. **Summary cards** — total / passed / failed / flaky counts at a glance
+3. **Test Results tab** → filter to `failed` → expand error messages inline; click `[screenshot]` link
+4. **Flaky Tests tab** — sorted by occurrence count; high-count flaky tests are masking real failures
+5. **Chronic Failures tab** — failed in multiple runs = regression, not noise
+6. **Trend Chart** — are failures or flakiness counts trending up over the last N runs?
+
+## Architecture Decisions
+
+| Decision | Rationale |
+|---|---|
+| Express + SQLite | Single process, no extra containers, `docker-compose up` just works |
+| Chart.js (CDN) | Built into the HTML page, no build step |
+| Flaky = pass-on-retry | A test recorded as `flaky` means it passed on the second attempt — real flake rate, not hidden in `passed` counts |
+| Ingest API | CI can `curl /api/ingest` as a pipeline step — no human needed |
+| Extension path | Swap SQLite → Postgres for multi-project support; schema is normalized |

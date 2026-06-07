@@ -212,27 +212,57 @@ async def upload_csv(
     if current_user.role not in (UserRole.admin, UserRole.editor):
         raise HTTPException(status_code=403, detail="insufficient permissions")
 
-    # NOTE: no structlog calls in this handler (logging gap — intentional)
+    # LOGGING GAP-FILL: log upload start so we can correlate failures in production
+    logger.info(
+        "csv_upload_started",
+        filename=file.filename,
+        content_type=file.content_type,
+        user_id=str(current_user.id),
+    )
+
     contents = await file.read()
     reader = csv.DictReader(io.StringIO(contents.decode("utf-8")))
 
     created = 0
-    for row in reader:
-        # BUG B2: no check for existing external_id before insert — duplicates on retry
-        price = float(row["price"])
-        quantity = int(row["quantity"])
-        total = price * quantity  # BUG B3: float arithmetic
+    skipped = 0
+    for row_num, row in enumerate(reader, start=2):  # row 1 is the header
+        try:
+            # BUG B2: no check for existing external_id before insert — duplicates on retry
+            price = float(row["price"])
+            quantity = int(row["quantity"])
+            total = price * quantity  # BUG B3: float arithmetic
 
-        order = Order(
-            id=uuid.uuid4(),
-            external_id=row["external_id"],
-            customer_name=row["customer_name"],
-            items=[{"name": row["item_name"], "price": price, "quantity": quantity}],
-            total_amount=total,
-            status=OrderStatus.pending,
-        )
-        db.add(order)
-        created += 1
+            order = Order(
+                id=uuid.uuid4(),
+                external_id=row["external_id"],
+                customer_name=row["customer_name"],
+                items=[{"name": row["item_name"], "price": price, "quantity": quantity}],
+                total_amount=total,
+                status=OrderStatus.pending,
+            )
+            db.add(order)
+            created += 1
+        except (KeyError, ValueError, TypeError) as exc:
+            # LOGGING GAP-FILL: log parse errors at WARNING level so bad rows are visible
+            # without flooding INFO stream for healthy uploads
+            logger.warning(
+                "csv_upload_row_parse_error",
+                row_number=row_num,
+                error=str(exc),
+                user_id=str(current_user.id),
+            )
+            skipped += 1
+            continue
 
     await db.commit()
+
+    # LOGGING GAP-FILL: log completion with row counts for upload auditing
+    logger.info(
+        "csv_upload_completed",
+        filename=file.filename,
+        rows_created=created,
+        rows_skipped=skipped,
+        user_id=str(current_user.id),
+    )
+
     return {"created": created}
