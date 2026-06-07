@@ -1,0 +1,26 @@
+{
+  "name": "order-processing-tests",
+  "version": "1.0.0",
+  "description": "Playwright TypeScript E2E + API test suite for Order Processing app",
+  "private": true,
+  "scripts": {
+    "test": "playwright test",
+    "test:e2e": "playwright test --project=chromium specs/e2e",
+    "test:api": "playwright test --project=api specs/api",
+    "test:smoke": "playwright test --grep @smoke",
+    "test:regression": "playwright test --grep @regression",
+    "test:bugs": "playwright test --grep @bug",
+    "test:admin": "playwright test --grep @admin",
+    "test:headed": "playwright test --headed",
+    "test:debug": "playwright test --debug",
+    "test:report": "playwright show-report",
+    "codegen": "playwright codegen http://localhost:3000",
+    "lint": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.44.0",
+    "@types/node": "^20.12.7",
+    "typescript": "^5.4.5",
+    "dotenv": "^16.4.5"
+  }
+}

@@ -1,0 +1,14 @@
+{
+  "name": "test-insights-dashboard",
+  "version": "1.0.0",
+  "description": "Monday-morning test triage dashboard for Order Processing test suite",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node --watch server.js"
+  },
+  "dependencies": {
+    "better-sqlite3": "^9.4.3",
+    "express": "^4.19.2"
+  }
+}
